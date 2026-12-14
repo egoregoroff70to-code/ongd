@@ -113,6 +113,14 @@ const rich = s => esc(s).replace(/&lt;(\/?)(sub|sup)&gt;/g, '<$1$2>').replace(/\
 const load = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d } catch { return d } };
 const save = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)) } catch {} };
 const shuffle = a => { a = a.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]] } return a };
+// варианты в тесте перемешиваются; «все вышеперечисленные», «нет правильного ответа» остаются последними
+const PIN = /^\s*(все\s+(выше)?перечисл|нет\s+правильн)/i;
+function permFor(q) {
+  const idx = q.opts.map((_, k) => k + 1);
+  const pin = idx.filter(k => PIN.test(q.opts[k - 1]));
+  return shuffle(idx.filter(k => !pin.includes(k))).concat(pin);
+}
+const permOf = (run, q) => (run.perm && run.perm[q.id] && run.perm[q.id].length === q.opts.length) ? run.perm[q.id] : q.opts.map((_, k) => k + 1);
 const SEC = {all: 'Все вопросы', 1: 'ОНГД (база)', 2: 'Вторая часть'};
 let showHidden = load(KEY_SH, false);
 const VIS = () => Q.filter(q => showHidden || !q.hide);
@@ -164,7 +172,7 @@ function renderStart() {
   $('#v-test').innerHTML = `
     <div class="card">
       <h2>Тест</h2>
-      <p class="muted small" style="margin-top:0">Вопросы идут в случайном порядке. Нажми вариант: зелёный — верно, красный — ошибка (верный тоже подсветится зелёным).</p>
+      <p class="muted small" style="margin-top:0">Вопросы и варианты ответов идут в случайном порядке, каждый тест заново — запоминай смысл ответа, а не его номер. Нажми вариант: зелёный — верно, красный — ошибка (верный тоже подсветится зелёным).</p>
       <div class="label">Раздел</div>
       <div class="row">${['all', 1, 2].map(s => [s, s === 'all' ? VIS().length : VIS().filter(q => q.sec === s).length]).filter(([s, n]) => n || s === 'all').map(([s, n]) => `<button class="chip" data-sec="${s}" aria-pressed="${String(cfg.sec) === String(s)}">${SEC[s]} · ${n}</button>`).join('')}</div>
       <div class="label">Сколько вопросов</div>
@@ -185,7 +193,8 @@ function renderStart() {
 function startRun(ids) {
   let order = shuffle(ids);
   if (cfg.n && cfg.n < order.length) order = order.slice(0, cfg.n);
-  const run = {order, i: 0, picks: {}, t0: Date.now(), done: false};
+  const perm = Object.fromEntries(order.map(id => [id, permFor(byId[id])]));
+  const run = {order, i: 0, picks: {}, perm, t0: Date.now(), done: false};
   save(KEY_RUN, run); renderQuestion(run);
 }
 function renderQuestion(run) {
@@ -201,7 +210,7 @@ function renderQuestion(run) {
       <div class="meta">${q.sec === 1 ? 'ОНГД' : 'Вторая часть'} · стр. ${q.page} базы</div>
       <div class="q">${rich(q.q)}</div>
       ${figHtml(q)}
-      <div class="opts">${q.opts.map((o, k) => `<button class="opt" data-k="${k + 1}"><span class="n">${k + 1}</span><span class="t">${rich(o)}</span></button>`).join('')}</div>
+      <div class="opts">${permOf(run, q).map((k, pos) => `<button class="opt" data-k="${k}"><span class="n">${pos + 1}</span><span class="t">${rich(q.opts[k - 1])}</span></button>`).join('')}</div>
       <div id="after"></div>
     </div>`;
   const paint = k => {
@@ -212,7 +221,7 @@ function renderQuestion(run) {
       else b.classList.add('dim');
     });
     const ok = k === q.ans;
-    $('#after').innerHTML = `<p class="verdict ${ok ? 'ok' : 'bad'}">${ok ? 'Верно' : 'Ошибка — правильный ответ ' + q.ans}</p>${badges(q) ? '<div style="margin-top:8px">' + badges(q) + '</div>' : ''}${noteHtml(q)}`;
+    $('#after').innerHTML = `<p class="verdict ${ok ? 'ok' : 'bad'}">${ok ? 'Верно' : 'Ошибка. Правильно: ' + rich(q.opts[q.ans - 1])}</p>${badges(q) ? '<div style="margin-top:8px">' + badges(q) + '</div>' : ''}${noteHtml(q)}`;
   };
   if (picked) paint(picked.k);
   document.querySelectorAll('.opt').forEach(b => b.onclick = () => {
@@ -259,7 +268,7 @@ function renderResult(run) {
     ${wrong.length ? '<h2>Ошибки</h2>' + wrong.map(id => {
       const q = byId[id], k = run.picks[id].k;
       return `<div class="card"><div class="meta">стр. ${q.page} базы</div><div class="q">${rich(q.q)}</div>${figHtml(q)}
-        <div class="opts">${q.opts.map((o, j) => j + 1 === q.ans || j + 1 === k ? `<div class="opt ${j + 1 === q.ans ? 'ok' : 'bad'}"><span class="n">${j + 1}</span><span class="t">${rich(o)}</span></div>` : '').join('')}</div>
+        <div class="opts">${permOf(run, q).map((j, pos) => j === q.ans || j === k ? `<div class="opt ${j === q.ans ? 'ok' : 'bad'}"><span class="n">${pos + 1}</span><span class="t">${rich(q.opts[j - 1])}</span></div>` : '').join('')}</div>
         ${badges(q) ? '<div style="margin-top:8px">' + badges(q) + '</div>' : ''}${noteHtml(q)}</div>`;
     }).join('') : '<p class="muted">Ошибок нет — отлично.</p>'}`;
   bindFig();
